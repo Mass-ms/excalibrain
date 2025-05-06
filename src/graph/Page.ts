@@ -167,8 +167,8 @@ export class Page {
         //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
         //return;
       }        
-      this.addLeftFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addLeftFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+      this.addLeftFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);  
+      referencedPage.addRightFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
     });
 
     const rightFriendFields = this.plugin.hierarchyLowerCase.rightFriends;
@@ -179,8 +179,8 @@ export class Page {
         //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
         //return;
       }        
-      this.addRightFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addRightFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+      this.addRightFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);  
+      referencedPage.addLeftFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
     });
 
     const previousFields = this.plugin.hierarchyLowerCase.previous;
