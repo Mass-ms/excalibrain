@@ -203,6 +203,38 @@
 }
 
 /* -----------
+   INLINE FIELDS
+   (active when Dataview is not present)
+  ------------ */
+.excalibrain-inline-field {
+  display: inline;
+}
+
+.excalibrain-inline-field-key {
+  padding-left: 8px;
+  padding-right: 8px;
+  font-family: var(--font-monospace);
+  font-size: 0.95em;
+  background-color: var(--background-primary-alt);
+  color: var(--text-normal);
+  border-radius: 4px 0 0 4px;
+}
+
+.excalibrain-inline-field-value {
+  padding-left: 8px;
+  padding-right: 8px;
+  font-family: var(--font-monospace);
+  font-size: 0.95em;
+  background-color: var(--background-secondary-alt);
+  color: var(--text-normal);
+  border-radius: 0 4px 4px 0;
+}
+
+.excalibrain-inline-field-standalone-value {
+  display: inline;
+}
+
+/* -----------
    MULTISELECT
   ------------ */
 .multiselect-container {

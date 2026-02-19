@@ -19,6 +19,7 @@ import { AddToOntologyModal, Ontology } from './Components/AddToOntologyModal';
 import { NavigationHistory } from './Components/NavigationHistory';
 import { getDailyNoteSettings, IPeriodicNoteSettings } from './utils/datehelpers';
 import { MetadataProvider, DatacoreProvider, DataviewProvider, NativeProvider } from './utils/metadata-provider';
+import { registerInlineFieldRendering } from './ui/inline-field-render';
 
 declare module "obsidian" {
   interface App {
@@ -109,6 +110,12 @@ export default class ExcaliBrain extends Plugin {
         }
       }
       
+      // Register inline field rendering when Dataview is not active
+      // @ts-ignore - enabledPlugins exists at runtime but not in older type defs
+      if (!(this.app.plugins as any).enabledPlugins?.has("dataview")) {
+        registerInlineFieldRendering(this);
+      }
+
       this.EA = getEA();
       if(!this.EA) {
         (new WarningPrompt(

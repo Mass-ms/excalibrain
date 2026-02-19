@@ -265,7 +265,8 @@ export class DatacoreProvider implements MetadataProvider {
       }
 
       // Parenthesized inline field:  (key:: value)
-      const parenRe = /\(([^\n:()]+?)\s*::\s*([^)]+)\)/gu;
+      // Allow ) inside [[wikilinks]] (e.g. [[topic ('86)|alias]])
+      const parenRe = /\(([^\n:()]+?)\s*::\s*((?:\[\[.*?\]\]|[^)\n])+)\)/gu;
       let pm;
       while ((pm = parenRe.exec(line)) !== null) {
         this.addParsedFieldLinks(result, app, pm[1], pm[2], hostPath);
