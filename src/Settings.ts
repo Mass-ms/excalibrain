@@ -1251,21 +1251,10 @@ export class ExcaliBrainSettingTab extends PluginSettingTab {
   }  
 
   getUnusedFieldNames():string {
-    const fieldSet = new Set();
-    //@ts-ignore
-    this.plugin.DVAPI.index.pages.forEach(p=>{
-      const keys:IterableIterator<string> = p?.fields.keys();
-      if(!keys) return;
-      let f;
-      while(!(f = keys.next()).done) {
-        if(
-          !f.value.contains(",") && 
-          !(f.value.startsWith("**") && f.value.endsWith("**"))
-        ) {
-          fieldSet.add(f.value);
-        }
-      }
-    });
+    const allNames = this.plugin.provider.getAllFieldNames();
+    const fieldSet = new Set(
+      allNames.filter(f => !f.contains(",") && !(f.startsWith("**") && f.endsWith("**")))
+    );
     const fieldNameMap = new Map();
     fieldSet.forEach((f:string)=>{
       fieldNameMap.set(f,f.toLowerCase().replaceAll(" ","-"))

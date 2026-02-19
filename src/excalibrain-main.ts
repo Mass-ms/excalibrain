@@ -12,12 +12,13 @@ import { Scene } from './Scene';
 import { LinkStyles, NodeStyles, LinkStyle, RelationType, LinkDirection } from './types';
 import { WarningPrompt } from './utils/Prompts';
 import { FieldSuggester } from './Suggesters/OntologySuggester';
-import { Literal } from 'obsidian-dataview/lib/data-model/value';
+import type { Literal } from 'obsidian-dataview/lib/data-model/value';
 import { isEmbedFileType } from './utils/fileUtils';
 import { URLParser } from './graph/URLParser';
 import { AddToOntologyModal, Ontology } from './Components/AddToOntologyModal';
 import { NavigationHistory } from './Components/NavigationHistory';
 import { getDailyNoteSettings, IPeriodicNoteSettings } from './utils/datehelpers';
+import { MetadataProvider, DatacoreProvider, DataviewProvider, NativeProvider } from './utils/metadata-provider';
 
 declare module "obsidian" {
   interface App {
@@ -55,13 +56,14 @@ export default class ExcaliBrain extends Plugin {
   public hierarchyLinkStylesExtended: {[key: string]: LinkStyle}; //including datafields lowercase and "-" instead of " "
   public pages: Pages;
   public DVAPI: any;
+  public provider: MetadataProvider;
   public EA: ExcalidrawAutomate;
   public scene: Scene = null;
   private disregardLeafChangeTimer: NodeJS.Timeout;
   private pluginLoaded: boolean = false;
   public starred: Page[] = [];
   private focusSearchAfterInitiation:boolean = false;
-  public customNodeLabel: (dvPage: Literal, defaultName:string) => string
+  public customNodeLabel: (dvPage: any, defaultName: string) => string
   public navigationHistory: NavigationHistory
   public urlParser: URLParser;
   private addToOntologyModal: AddToOntologyModal;
@@ -89,31 +91,23 @@ export default class ExcaliBrain extends Plugin {
     this.urlParser = new URLParser(this);
     this.app.workspace.onLayoutReady(()=>{
       this.urlParser.init();
-      this.DVAPI = getAPI();
-      if(!this.DVAPI) {
-        (new WarningPrompt(
-          this.app,
-          "⚠ ExcaliBrain Disabled: DataView Plugin not found",
-          t("DATAVIEW_NOT_FOUND"))
-        ).show(async (result: boolean) => {
-          new Notice("Disabling ExcaliBrain Plugin", 8000);
-          errorlog({fn:this.onload, where:"main.ts/onload()", message:"Dataview not found"});
-          this.app.plugins.disablePlugin(PLUGIN_NAME)  
-        });
-        return;
+
+      // Determine metadata backend: Datacore > Dataview > Native
+      if ((window as any).datacore) {
+        this.provider = new DatacoreProvider(this);
+        new Notice(`ExcaliBrain: using Datacore backend`, 4000);
+      } else {
+        this.DVAPI = getAPI();
+        if (this.DVAPI) {
+          this.provider = new DataviewProvider(this, this.DVAPI);
+        } else {
+          this.provider = new NativeProvider(this);
+          new Notice(
+            "ExcaliBrain: Dataview not found. Running in native mode (frontmatter only).",
+            6000,
+          );
+        }
       }
-      /*if(!this.DVAPI.version.compare('>=', '0.5.31')) {
-        (new WarningPrompt(
-          this.app,
-          "⚠ ExcaliBrain Disabled: Dataview upgrade requried",
-          t("DATAVIEW_UPGRADE"))
-        ).show(async (result: boolean) => {
-          new Notice("Disabling ExcaliBrain Plugin", 8000);
-          errorlog({fn:this.onload, where:"main.ts/onload()", message:"Dataview version error"});
-          this.app.plugins.disablePlugin(PLUGIN_NAME)  
-        });
-        return;
-      }*/
       
       this.EA = getEA();
       if(!this.EA) {
@@ -194,20 +188,10 @@ export default class ExcaliBrain extends Plugin {
     this.pages = new Pages(this);
     this.lowercasePathMap = new Map<string,string>();
 
-    //wait for Dataview to complete reloading the index
-    let counter = 0;
-    while(
-      //@ts-ignore
-      this.app.metadataCache.inProgressTaskCount > 0 ||
-      this.DVAPI.index.importer.reloadQueue.length > 0
-    ) {
-      if(counter++ % 100 === 10) {
-        new Notice("ExcaliBrain is waiting for Dataview to update its index",1000);
-      }
-      await sleep(100);
-    }
+    // Wait for the metadata backend to finish indexing
+    await this.provider.isReady();
 
-    counter = 0;
+    let counter = 0;
     while(!this.urlParser.initalized) {
       if(counter++ % 100 === 10) {
         new Notice("ExcaliBrain is waiting for URLParser to finish indexing",1000);

@@ -1,9 +1,10 @@
 import { App, TFile, moment } from "obsidian";
-import { Literal } from "obsidian-dataview/lib/data-model/value";
+import type { Literal } from "obsidian-dataview/lib/data-model/value";
 import ExcaliBrain from "src/excalibrain-main";
 import { linkRegex } from "src/graph/URLParser";
 import { ExcaliBrainSettings } from "src/Settings";
 import { NodeStyle } from "src/types";
+import type { PageMeta } from "src/utils/metadata-provider";
 
 const getPathOrSelf = (app: App, link:string, hostPath:string):string => {
   const f = app.metadataCache.getFirstLinkpathDest(link,hostPath);
@@ -135,31 +136,36 @@ export const getDVFieldLinksForPage = (plugin: ExcaliBrain, dvPage: Record<strin
   return links;
 }
 
+/**
+ * Determine primary and secondary style tags from a PageMeta object.
+ * This is the canonical implementation used by all backends.
+ */
 export const getPrimaryTag = (
-  dvPage: Record<string, Literal>,
-  settings: ExcaliBrainSettings
-):[string, string[]] => {
-  const pageTags = getPageTags(dvPage,settings);
-  if(!pageTags) return [null, null];
-  if(dvPage[settings.primaryTagFieldLowerCase]) {
-    const tags = dvPage[settings.primaryTagFieldLowerCase]
-      .match(/#([^\s\])$"'\\]*)(?:$|\s)/g)
-      ?.map((match:string) => match.trim())
-      .filter((t:string)=>settings.tagStyleList.some(x=>t.startsWith(x)));
-    const styleTag = tags && (tags.length > 0) ? tags[0] : pageTags[0];
-    return [styleTag, pageTags.filter(t=>t!=styleTag)];
-  }
-  return [pageTags[0], pageTags.slice(1)];
-}
+  pageMeta: PageMeta | null,
+  settings: ExcaliBrainSettings,
+): [string, string[]] => {
+  if (!pageMeta) return [null, null];
+  const filteredTags = pageMeta.tags.filter((t) =>
+    settings.tagStyleList.some((x) => t.startsWith(x)),
+  );
+  if (!filteredTags.length) return [null, null];
 
-const getPageTags = (
-  dvPage: Record<string, Literal>,
-  settings: ExcaliBrainSettings
-):string[] => {
-  if(!dvPage) return null;
-  return (dvPage.file?.tags?.values??[])
-    .filter((t:string)=>settings.tagStyleList.some(x=>t.startsWith(x)));
-}
+  if (settings.primaryTagFieldLowerCase) {
+    const rawValue = pageMeta.getFieldStringValue(
+      settings.primaryTagFieldLowerCase,
+    );
+    if (rawValue) {
+      const tags = rawValue
+        .match(/#([^\s\])$"'\\]*)(?:$|\s)/g)
+        ?.map((match: string) => match.trim())
+        .filter((t: string) => settings.tagStyleList.some((x) => t.startsWith(x)));
+      const styleTag =
+        tags && tags.length > 0 ? tags[0] : filteredTags[0];
+      return [styleTag, filteredTags.filter((t) => t !== styleTag)];
+    }
+  }
+  return [filteredTags[0], filteredTags.slice(1)];
+};
 
 export const getTagStyle = (
   tags: [string, string[]],
