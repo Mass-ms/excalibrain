@@ -15,6 +15,7 @@ import { NavigationHistory } from './Components/NavigationHistory';
 import { getDailyNoteSettings, IPeriodicNoteSettings } from './utils/datehelpers';
 import { ExcalidrawAutomate, Literal, destroyViewEA, getEA, waitForExcalidrawViewReady } from './utils/ExcalidrawAutomateCompatibility';
 import type { BookmarkItemLike, DataviewApiLike, InternalPluginsLike } from './utils/ExternalPluginTypes';
+import { MetadataProvider, DatacoreProvider, DataviewProvider, NativeProvider } from './utils/metadata-provider';
 
 declare module "obsidian" {
   interface App {
@@ -69,6 +70,7 @@ export default class ExcaliBrain extends Plugin {
   public hierarchyLinkStylesExtended: {[key: string]: LinkStyle}; //including datafields lowercase and "-" instead of " "
   public pages: Pages;
   public DVAPI: DataviewApiLike;
+  public provider: MetadataProvider;
   public EA: ExcalidrawAutomate;
   public scene: Scene|null = null;
   private disregardLeafChangeTimer: number|null = null;
@@ -105,32 +107,24 @@ export default class ExcaliBrain extends Plugin {
     this.urlParser = new URLParser(this);
     this.app.workspace.onLayoutReady(()=>{
       void this.urlParser.init();
-      const dataviewPlugin = this.app.plugins.plugins["dataview"] as PluginWithDataviewApi | undefined;
-      this.DVAPI = (window.DataviewAPI as DataviewApiLike | undefined) ?? dataviewPlugin?.api;
-      if(!this.DVAPI) {
-        (new WarningPrompt(
-          this.app,
-          "⚠ ExcaliBrain Disabled: DataView Plugin not found",
-          t("DATAVIEW_NOT_FOUND"))
-        ).show((_result: boolean) => {
-          new Notice("Disabling ExcaliBrain Plugin", 8000);
-          errorlog({fn:"ExcaliBrain.onload", where:"main.ts/onload()", message:"Dataview not found"});
-          void this.app.plugins.disablePlugin(PLUGIN_NAME);
-        });
-        return;
+
+      // Determine metadata backend: Datacore > Dataview > Native
+      if ((window as any).datacore) {
+        this.provider = new DatacoreProvider(this);
+        new Notice(`ExcaliBrain: using Datacore backend`, 4000);
+      } else {
+        const dataviewPlugin = this.app.plugins.plugins["dataview"] as PluginWithDataviewApi | undefined;
+        this.DVAPI = (window.DataviewAPI as DataviewApiLike | undefined) ?? dataviewPlugin?.api;
+        if (this.DVAPI) {
+          this.provider = new DataviewProvider(this, this.DVAPI);
+        } else {
+          this.provider = new NativeProvider(this);
+          new Notice(
+            "ExcaliBrain: Dataview not found. Running in native mode (frontmatter only).",
+            6000,
+          );
+        }
       }
-      /*if(!this.DVAPI.version.compare('>=', '0.5.31')) {
-        (new WarningPrompt(
-          this.app,
-          "⚠ ExcaliBrain Disabled: Dataview upgrade requried",
-          t("DATAVIEW_UPGRADE"))
-        ).show((_result: boolean) => {
-          new Notice("Disabling ExcaliBrain Plugin", 8000);
-          errorlog({fn:"ExcaliBrain.onload", where:"main.ts/onload()", message:"Dataview version error"});
-          void this.app.plugins.disablePlugin(PLUGIN_NAME);
-        });
-        return;
-      }*/
       
       this.EA = getEA();
       if(!this.EA) {
@@ -213,19 +207,10 @@ export default class ExcaliBrain extends Plugin {
     this.pages = new Pages(this);
     this.lowercasePathMap = new Map<string,string>();
 
-    //wait for Dataview to complete reloading the index
-    let counter = 0;
-    while(
-      this.app.metadataCache.inProgressTaskCount > 0 ||
-      this.DVAPI.index.importer.reloadQueue.length > 0
-    ) {
-      if(counter++ % 100 === 10) {
-        new Notice("ExcaliBrain is waiting for Dataview to update its index",1000);
-      }
-      await sleep(100);
-    }
+    // Wait for the metadata backend to finish indexing
+    await this.provider.isReady();
 
-    counter = 0;
+    let counter = 0;
     while(!this.urlParser.initalized) {
       if(counter++ % 100 === 10) {
         new Notice("ExcaliBrain is waiting for URLParser to finish indexing",1000);

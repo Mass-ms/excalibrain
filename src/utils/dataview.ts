@@ -4,6 +4,7 @@ import ExcaliBrain from "src/excalibrain-main";
 import { linkRegex } from "src/graph/URLParser";
 import { ExcaliBrainSettings } from "src/Settings";
 import { NodeStyle } from "src/Types";
+import type { PageMeta } from "src/utils/metadata-provider";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
@@ -135,33 +136,35 @@ export const getDVFieldLinksForPage = (
   return links;
 };
 
+/**
+ * Determine primary and secondary style tags from a PageMeta object.
+ * This is the canonical implementation used by all backends.
+ */
 export const getPrimaryTag = (
-  dvPage: Literal | undefined,
+  pageMeta: PageMeta | null,
   settings: ExcaliBrainSettings,
 ): [string, string[]] | [null, null] => {
-  const pageTags = getPageTags(dvPage, settings);
-  if (!pageTags) return [null, null];
+  if (!pageMeta) return [null, null];
+  const filteredTags = pageMeta.tags.filter((t) =>
+    settings.tagStyleList.some((x) => t.startsWith(x)),
+  );
+  if (!filteredTags.length) return [null, null];
 
-  const primaryTagValue = dvPage[settings.primaryTagFieldLowerCase];
-  if (typeof primaryTagValue === "string") {
-    const tags = primaryTagValue
-      .match(/#([^\s\])$"'\\]*)(?:$|\s)/g)
-      ?.map((match) => match.trim())
-      .filter((tag) => settings.tagStyleList.some((styleTag) => tag.startsWith(styleTag)));
-    const styleTag = tags && tags.length > 0 ? tags[0] : pageTags[0];
-    return [styleTag, pageTags.filter((tag) => tag !== styleTag)];
+  if (settings.primaryTagFieldLowerCase) {
+    const rawValue = pageMeta.getFieldStringValue(
+      settings.primaryTagFieldLowerCase,
+    );
+    if (rawValue) {
+      const tags = rawValue
+        .match(/#([^\s\])$"'\\]*)(?:$|\s)/g)
+        ?.map((match: string) => match.trim())
+        .filter((t: string) => settings.tagStyleList.some((x) => t.startsWith(x)));
+      const styleTag =
+        tags && tags.length > 0 ? tags[0] : filteredTags[0];
+      return [styleTag, filteredTags.filter((t) => t !== styleTag)];
+    }
   }
-  return [pageTags[0], pageTags.slice(1)];
-};
-
-const getPageTags = (
-  dvPage: Literal | undefined,
-  settings: ExcaliBrainSettings,
-): string[] | null => {
-  if (!dvPage) return null;
-  const tags = dvPage.file?.tags?.values;
-  if (!tags) return null;
-  return tags.filter((tag) => settings.tagStyleList.some((styleTag) => tag.startsWith(styleTag)));
+  return [filteredTags[0], filteredTags.slice(1)];
 };
 
 export const getTagStyle = (

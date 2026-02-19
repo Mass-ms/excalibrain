@@ -42,7 +42,7 @@ export class HistoryPanel {
           ? this.plugin.settings.tagNodeStyle
           :  {
                ...this.plugin.settings.baseNodeStyle,
-               ...getTagStyle(getPrimaryTag(page.dvPage,this.plugin.settings),this.plugin.settings)
+               ...getTagStyle(getPrimaryTag(page.pageMeta,this.plugin.settings),this.plugin.settings)
              };
 
       if(page.file) {

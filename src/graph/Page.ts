@@ -1,10 +1,10 @@
 import { TFile } from "obsidian";
-import { Literal } from "src/utils/ExcalidrawAutomateCompatibility";
 import ExcaliBrain from "src/excalibrain-main";
 import { LinkDirection, Neighbour, Relation, RelationType } from "src/Types";
-import { getDVFieldLinksForPage, getPrimaryTag } from "src/utils/dataview";
+import { getPrimaryTag } from "src/utils/dataview";
 import { getFilenameFromPath } from "src/utils/fileUtils";
 import { errorlog } from "src/utils/utils";
+import { PageMeta } from "src/utils/metadata-provider";
 import { Pages, addUnresolvedPage } from "./Pages";
 
 const DEFAULT_RELATION:Relation = {
@@ -53,7 +53,8 @@ const relationTypeToSet = (currentType: RelationType, newType: RelationType):Rel
 export class Page {
   public mtime: number|null;
   public neighbours: Map<string,Relation>;
-  public dvPage?: Literal;
+  /** Normalised metadata from the active backend (Datacore / Dataview / Native). */
+  public pageMeta: PageMeta | null = null;
   public primaryStyleTag: string|null;
   public styleTags: string[]|null; //other style tags beyond primary
   public dvIndexReady: boolean = false;
@@ -88,16 +89,12 @@ export class Page {
     this.dvIndexReady = true;
 
     if(this.isTag) {
-      const invMap = this.plugin.DVAPI.index.etags.getInverse("#"+this.path.substring(4));
-      if(!invMap) {
-        return;
-      }
-      invMap.forEach((path) => {
+      const tagName = "#" + this.path.substring(4); // "tag:a/b" → "#a/b"
+      const filePaths = this.plugin.provider.getFilesByTag(tagName);
+      filePaths.forEach((path: string) => {
         const child = this.pages.get(path);
-        if(!child) {
-          return;
-        }
-        if(this.neighbours.has(path)) return; //https://github.com/zsviczian/excalibrain/issues/74
+        if(!child) return;
+        if(this.neighbours.has(path)) return; // https://github.com/zsviczian/excalibrain/issues/74
         child.addParent(this,RelationType.DEFINED,LinkDirection.TO,"tag-tree");
         this.addChild(child,RelationType.DEFINED,LinkDirection.FROM,"tag-tree");
       });
@@ -108,103 +105,64 @@ export class Page {
       return;
     }
 
-    const dvPage = this.plugin.DVAPI.page(this.file.path);
-    if(!dvPage) {
+    const pageMeta = this.plugin.provider.getPage(this.file);
+    if(!pageMeta) {
       return;
     }
-    this.dvPage = dvPage;
-    if(!dvPage) return;
-    [this.primaryStyleTag, this.styleTags] = getPrimaryTag(this.dvPage,this.plugin.settings);
+    this.pageMeta = pageMeta;
+    [this.primaryStyleTag, this.styleTags] = getPrimaryTag(this.pageMeta, this.plugin.settings);
 
-    (dvPage.file?.etags?.values??[]).forEach((tag:string)=>{
-      tag = "tag:" + tag.substring(1);
-      const parent = this.pages.get(tag);
+    // Connect this page to its tag nodes via etags
+    pageMeta.etags.forEach((tag: string) => {
+      const tagPath = "tag:" + tag.substring(1); // "#a/b" → "tag:a/b"
+      const parent = this.pages.get(tagPath);
       if(!parent) return;
       this.addParent(parent,RelationType.DEFINED,LinkDirection.FROM,"tag-tree");
       parent.addChild(this,RelationType.DEFINED,LinkDirection.TO,"tag-tree");
-    })
-
-    const hidden = this.plugin.hierarchyLowerCase.hidden;
-    getDVFieldLinksForPage(this.plugin,dvPage,hidden).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }
-      this.addHidden(referencedPage);
     });
 
-    const parentFields = this.plugin.hierarchyLowerCase.parents;
-    getDVFieldLinksForPage(this.plugin,dvPage,parentFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }
-      this.addParent(referencedPage,RelationType.DEFINED,LinkDirection.FROM, item.field);
-      referencedPage.addChild(this,RelationType.DEFINED,LinkDirection.TO, item.field);
-    });
+    const addFieldLinks = (
+      fields: string[],
+      addFn: (referencedPage: Page, field: string) => void
+    ) => {
+      fields.forEach(field => {
+        const links = pageMeta.getFieldLinks(field);
+        links.forEach(link => {
+          let referencedPage = this.pages.get(link);
+          if(!referencedPage) {
+            referencedPage = addUnresolvedPage(link, this, this.plugin, this.plugin.pages);
+          }
+          addFn(referencedPage, field);
+        });
+      });
+    };
 
-    const childFields = this.plugin.hierarchyLowerCase.children;
-    getDVFieldLinksForPage(this.plugin,dvPage,childFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }        
-      this.addChild(referencedPage,RelationType.DEFINED,LinkDirection.FROM, item.field);
-      referencedPage.addParent(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+    addFieldLinks(this.plugin.hierarchyLowerCase.hidden, (ref) => {
+      this.addHidden(ref);
     });
-
-    const leftFriendFields = this.plugin.hierarchyLowerCase.leftFriends;
-    getDVFieldLinksForPage(this.plugin,dvPage,leftFriendFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }        
-      this.addLeftFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addLeftFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+    addFieldLinks(this.plugin.hierarchyLowerCase.parents, (ref, field) => {
+      this.addParent(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addChild(this,RelationType.DEFINED,LinkDirection.TO,field);
     });
-
-    const rightFriendFields = this.plugin.hierarchyLowerCase.rightFriends;
-    getDVFieldLinksForPage(this.plugin,dvPage,rightFriendFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }        
-      this.addRightFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addRightFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+    addFieldLinks(this.plugin.hierarchyLowerCase.children, (ref, field) => {
+      this.addChild(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addParent(this,RelationType.DEFINED,LinkDirection.TO,field);
     });
-
-    const previousFields = this.plugin.hierarchyLowerCase.previous;
-    getDVFieldLinksForPage(this.plugin,dvPage,previousFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }        
-      this.addPreviousFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addNextFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+    addFieldLinks(this.plugin.hierarchyLowerCase.leftFriends, (ref, field) => {
+      this.addLeftFriend(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addLeftFriend(this,RelationType.DEFINED,LinkDirection.TO,field);
     });
-
-    const nextFields = this.plugin.hierarchyLowerCase.next;
-    getDVFieldLinksForPage(this.plugin,dvPage,nextFields).forEach(item=>{
-      let referencedPage = this.pages.get(item.link);
-      if(!referencedPage) {
-        referencedPage = addUnresolvedPage(item.link, this, this.plugin, this.plugin.pages)
-        //log(`Unexpected: ${this.file.path} references ${item.link} in DV, but it was not found in app.metadataCache. The page was skipped.`);
-        //return;
-      }        
-      this.addNextFriend(referencedPage,RelationType.DEFINED,LinkDirection.FROM,item.field);
-      referencedPage.addPreviousFriend(this,RelationType.DEFINED,LinkDirection.TO, item.field);
+    addFieldLinks(this.plugin.hierarchyLowerCase.rightFriends, (ref, field) => {
+      this.addRightFriend(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addRightFriend(this,RelationType.DEFINED,LinkDirection.TO,field);
+    });
+    addFieldLinks(this.plugin.hierarchyLowerCase.previous, (ref, field) => {
+      this.addPreviousFriend(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addNextFriend(this,RelationType.DEFINED,LinkDirection.TO,field);
+    });
+    addFieldLinks(this.plugin.hierarchyLowerCase.next, (ref, field) => {
+      this.addNextFriend(ref,RelationType.DEFINED,LinkDirection.FROM,field);
+      ref.addPreviousFriend(this,RelationType.DEFINED,LinkDirection.TO,field);
     });    
   }
 
@@ -216,29 +174,19 @@ export class Page {
       return this.url ?? "";
     }
     const aliases = (this.file && this.plugin.settings.renderAlias)
-      ? (this.dvPage?.file?.aliases?.values??[])
+      ? (this.pageMeta?.aliases ?? [])
       : [];
-    let defaultName = aliases.length > 0 
-      ? aliases[0] 
-      : this.name
+    const defaultName = aliases.length > 0 ? aliases[0] : this.name;
 
-    //when the alias contains a colon, it is parsed by DataView as an object
-    if(defaultName === "[object Object]") {
-      if(this.dvPage?.aliases?.[0]) {
-        defaultName = Object.entries(this.dvPage.aliases[0])[0].join(": ");
-      } else {
-        defaultName = this.name;
-      }
-    }
-    if(this.dvPage?.file && this.plugin.customNodeLabel) {
+    if(this.pageMeta?.raw && this.plugin.customNodeLabel) {
       try {
-        return this.plugin.customNodeLabel(this.dvPage, defaultName);
+        return this.plugin.customNodeLabel(this.pageMeta.raw, defaultName);
       } 
       catch(e) {
         errorlog({
           fn: "Page.getTitle",
-          message: "Error executing cutomer node label function. The script is: " + this.plugin.settings.nodeTitleScript,
-          data: this.dvPage,
+          message: "Error executing custom node label function. The script is: " + this.plugin.settings.nodeTitleScript,
+          data: this.pageMeta.raw,
           where: "Page.getTitle()",
           error: e instanceof Error ? e : new Error(String(e))
         })
