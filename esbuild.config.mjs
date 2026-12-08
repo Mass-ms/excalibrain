@@ -13,7 +13,8 @@ const options = {
   banner: { js: banner },
   entryPoints: ["src/excalibrain-main.ts"],
   bundle: true,
-  external: ["obsidian", "electron"],
+  // CodeMirror is provided by Obsidian; bundling a second copy breaks editor extensions (inline field rendering).
+  external: ["obsidian", "electron", "@codemirror/view", "@codemirror/state", "@codemirror/language"],
   format: "cjs",
   platform: "browser",
   target: "es2022",
